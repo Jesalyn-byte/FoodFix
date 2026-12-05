@@ -71,16 +71,11 @@ export default function AdminMenuScreen() {
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const REDUCTION_REASONS = ["spoilage", "expired", "damaged", "lost", "returned"] as const;
-
-  function syncAdjustReason(qty: number) {
-    if (qty > 0 && (REDUCTION_REASONS as readonly string[]).includes(adjustReason)) setAdjustReason("restock");
-    if (qty < 0 && adjustReason === "restock") setAdjustReason("spoilage");
-  }
+  const isReductionReason = (REDUCTION_REASONS as readonly string[]).includes(adjustReason);
 
   function stepAdjust(delta: number) {
-    const next = (parseInt(adjustQty) || 0) + delta;
+    const next = Math.max(0, (parseInt(adjustQty, 10) || 0) + delta);
     setAdjustQty(String(next));
-    syncAdjustReason(next);
   }
 
   useFocusEffect(useCallback(() => { load(); }, []));
@@ -710,34 +705,43 @@ export default function AdminMenuScreen() {
                 </TouchableOpacity>
               </View>
               <Text style={styles.label}>Current Stock: <Text style={{ fontWeight: "bold" }}>{adjustItem.stock_quantity}</Text></Text>
-              <Text style={styles.label}>Adjustment Amount</Text>
+              <Text style={styles.label}>
+                {isReductionReason ? "Quantity to Deduct (auto-subtracts)" : "Quantity to Add"}
+              </Text>
               <View style={styles.stepperRow}>
-                <TouchableOpacity style={styles.stepBtn} onPress={() => stepAdjust(-1)} accessibilityLabel="Decrease adjustment">
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepAdjust(-1)} accessibilityLabel="Decrease quantity">
                   <Ionicons name="remove" size={22} color="#fff" />
                 </TouchableOpacity>
                 <TextInput
                   style={[styles.input, styles.stepInput]}
                   value={adjustQty}
-                  keyboardType="numeric"
+                  keyboardType="number-pad"
                   onChangeText={(v) => {
-                    const cleaned = v.replace(/[^\-0-9]/g, "");
+                    const cleaned = v.replace(/[^0-9]/g, "");
                     setAdjustQty(cleaned);
-                    syncAdjustReason(parseInt(cleaned) || 0);
                   }}
                   placeholder="0"
                   placeholderTextColor="#aaa"
                   textAlign="center"
                 />
-                <TouchableOpacity style={styles.stepBtn} onPress={() => stepAdjust(1)} accessibilityLabel="Increase adjustment">
+                <TouchableOpacity style={styles.stepBtn} onPress={() => stepAdjust(1)} accessibilityLabel="Increase quantity">
                   <Ionicons name="add" size={22} color="#fff" />
                 </TouchableOpacity>
               </View>
-              <Text style={styles.stepperPreview}>
-                New stock: {adjustItem.stock_quantity} →{" "}
-                <Text style={{ fontWeight: "bold", color: (parseInt(adjustQty) || 0) < 0 ? "#E74C3C" : "#27AE60" }}>
-                  {Math.max(0, adjustItem.stock_quantity + (parseInt(adjustQty) || 0))}
-                </Text>
-              </Text>
+              {(() => {
+                const absQty = Math.max(0, parseInt(adjustQty, 10) || 0);
+                const signedDelta = isReductionReason ? -absQty : absQty;
+                const nextStock = Math.max(0, adjustItem.stock_quantity + signedDelta);
+                return (
+                  <Text style={styles.stepperPreview}>
+                    New stock: {adjustItem.stock_quantity} →{" "}
+                    <Text style={{ fontWeight: "bold", color: signedDelta < 0 ? "#E74C3C" : "#27AE60" }}>
+                      {nextStock}
+                    </Text>
+                    {absQty > 0 ? ` (${signedDelta > 0 ? `+${signedDelta}` : signedDelta})` : ""}
+                  </Text>
+                );
+              })()}
               <Text style={styles.label}>Reason</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginBottom: 8 }}>
                 {(["restock", ...REDUCTION_REASONS] as const).map((r) => (
@@ -759,28 +763,29 @@ export default function AdminMenuScreen() {
                 <TouchableOpacity style={[{
                   flex: 1, borderRadius: 12, padding: 14, alignItems: "center",
                   backgroundColor: "#E67E22",
-                }, (!adjustQty.trim() || adjusting) && { opacity: 0.6 }]}
+                }, (!(parseInt(adjustQty, 10) > 0) || adjusting) && { opacity: 0.6 }]}
                     onPress={async () => {
-                      const qty = parseInt(adjustQty);
-                      if (isNaN(qty) || qty === 0) {
-                        Alert.alert("Invalid", "Enter a non-zero adjustment amount (use − / + above).");
+                      const absQty = Math.max(0, parseInt(adjustQty, 10) || 0);
+                      if (absQty <= 0) {
+                        Alert.alert("Invalid", "Enter a quantity greater than 0.");
                         return;
                       }
+                      const signedQty = isReductionReason ? -absQty : absQty;
                       setAdjusting(true);
                       try {
                         const user = getCurrentUser();
-                        log.info("Applying inventory adjustment", { itemId: adjustItem.id, itemName: adjustItem.name, adjustment: qty, reason: adjustReason });
+                        log.info("Applying inventory adjustment", { itemId: adjustItem.id, itemName: adjustItem.name, adjustment: signedQty, reason: adjustReason });
                         await addInventoryAdjustment({
                           item_id: adjustItem.id,
                           item_name: adjustItem.name,
                           previous_qty: adjustItem.stock_quantity,
-                          adjustment: qty,
+                          adjustment: signedQty,
                           reason: adjustReason,
                           notes: adjustNotes.trim() || undefined,
                           admin_id: user?.uid || "unknown",
                         });
                         log.info("Inventory adjustment applied", { itemId: adjustItem.id });
-                        toast.success(`Stock updated: ${adjustItem.stock_quantity} → ${Math.max(0, adjustItem.stock_quantity + qty)}`);
+                        toast.success(`Stock updated: ${adjustItem.stock_quantity} → ${Math.max(0, adjustItem.stock_quantity + signedQty)}`);
                         setAdjustItem(null);
                         load(true);
                       } catch (e: any) {
@@ -788,7 +793,7 @@ export default function AdminMenuScreen() {
                         Alert.alert("Error", friendlyFirestoreError(e, "Failed to apply adjustment."));
                       }
                       setAdjusting(false);
-                    }} disabled={!adjustQty.trim() || adjusting}>
+                    }} disabled={!(parseInt(adjustQty, 10) > 0) || adjusting}>
                     {adjusting ? <ActivityIndicator color="#fff" /> : <Text style={{ color: "#fff", fontWeight: "bold" }}>Apply Adjustment</Text>}
                   </TouchableOpacity>
                 </View>

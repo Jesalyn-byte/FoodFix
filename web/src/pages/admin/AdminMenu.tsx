@@ -540,51 +540,78 @@ export default function AdminMenu() {
       )}
 
       {/* Stock Adjustment Modal */}
-      {adjustTarget && (
-        <div className="ff-modal-overlay" onClick={() => setAdjustTarget(null)}>
-          <div className="ff-modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: "0 0 12px" }}>Adjust Stock: {adjustTarget.name}</h3>
-            <p style={{ fontSize: 13, color: "#6D4C41", marginTop: 0 }}>
-              Current stock: <strong>{adjustTarget.stock_quantity}</strong>
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <label style={{ fontSize: 12, fontWeight: 700 }}>Quantity Change (+/-)</label>
-              <input type="number" className="ff-input" value={adjustDelta} onChange={(e) => setAdjustDelta(e.target.value)} />
-              <label style={{ fontSize: 12, fontWeight: 700 }}>Reason</label>
-              <select className="ff-select" value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)}>
-                <option value="restock">Restock (+)</option>
-                <option value="spoilage">Spoilage (-)</option>
-                <option value="expired">Expired (-)</option>
-                <option value="damaged">Damaged (-)</option>
-                <option value="returned">Returned (-)</option>
-              </select>
-              <input className="ff-input" placeholder="Optional notes..." value={adjustNotes} onChange={(e) => setAdjustNotes(e.target.value)} />
-            </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-              <button type="button" className="ff-btn ff-btn-outline" style={{ flex: 1 }} onClick={() => setAdjustTarget(null)}>Cancel</button>
-              <button
-                type="button"
-                className="ff-btn ff-btn-primary"
-                style={{ flex: 1 }}
-                onClick={async () => {
-                  await addInventoryAdjustment({
-                    menu_item_id: adjustTarget.id,
-                    menu_item_name: adjustTarget.name,
-                    delta: Number(adjustDelta) || 0,
-                    reason: adjustReason,
-                    notes: adjustNotes,
-                    staff_name: "Admin Web",
-                  });
-                  toast.success(`Adjusted stock for ${adjustTarget.name}`);
-                  setAdjustTarget(null);
-                }}
-              >
-                Apply Adjustment
-              </button>
+      {adjustTarget && (() => {
+        const isDeduction = ["spoilage", "expired", "damaged", "lost", "returned"].includes(adjustReason);
+        const absQty = Math.max(0, Math.abs(parseInt(adjustDelta, 10) || 0));
+        const signedDelta = isDeduction ? -absQty : absQty;
+        const previewStock = Math.max(0, adjustTarget.stock_quantity + signedDelta);
+        return (
+          <div className="ff-modal-overlay" onClick={() => setAdjustTarget(null)}>
+            <div className="ff-modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: "0 0 12px" }}>Adjust Stock: {adjustTarget.name}</h3>
+              <p style={{ fontSize: 13, color: "#6D4C41", marginTop: 0 }}>
+                Current stock: <strong>{adjustTarget.stock_quantity}</strong>
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>Reason</label>
+                <select className="ff-select" value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)}>
+                  <option value="restock">Restock (+ Auto Add)</option>
+                  <option value="spoilage">Spoilage (− Auto Deduct)</option>
+                  <option value="expired">Expired (− Auto Deduct)</option>
+                  <option value="damaged">Damaged (− Auto Deduct)</option>
+                  <option value="returned">Returned (− Auto Deduct)</option>
+                </select>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>
+                  {isDeduction ? "Quantity to Deduct (auto-subtracts)" : "Quantity to Add"}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  className="ff-input"
+                  value={adjustDelta}
+                  onChange={(e) => setAdjustDelta(e.target.value.replace(/[^0-9]/g, ""))}
+                  placeholder="Enter quantity"
+                />
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: "#6D4C41" }}>
+                  New stock: {adjustTarget.stock_quantity} →{" "}
+                  <strong style={{ color: signedDelta < 0 ? "#E74C3C" : "#27AE60" }}>
+                    {previewStock}
+                  </strong>
+                  {absQty > 0 ? ` (${signedDelta > 0 ? `+${signedDelta}` : signedDelta})` : ""}
+                </div>
+                <input className="ff-input" placeholder="Optional notes..." value={adjustNotes} onChange={(e) => setAdjustNotes(e.target.value)} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+                <button type="button" className="ff-btn ff-btn-outline" style={{ flex: 1 }} onClick={() => setAdjustTarget(null)}>Cancel</button>
+                <button
+                  type="button"
+                  className="ff-btn ff-btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={absQty <= 0}
+                  onClick={async () => {
+                    if (absQty <= 0) {
+                      toast.error("Enter a quantity greater than 0.");
+                      return;
+                    }
+                    await addInventoryAdjustment({
+                      menu_item_id: adjustTarget.id,
+                      menu_item_name: adjustTarget.name,
+                      delta: signedDelta,
+                      reason: adjustReason,
+                      notes: adjustNotes,
+                      staff_name: "Admin Web",
+                    });
+                    toast.success(`Adjusted stock for ${adjustTarget.name}: ${adjustTarget.stock_quantity} → ${previewStock}`);
+                    setAdjustTarget(null);
+                  }}
+                >
+                  Apply Adjustment
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Inventory & Menu Adjustment History Modal */}
       {historyOpen && (
